@@ -59,8 +59,14 @@ fn enc<T: Serialize>(v: &T) -> Vec<u8> {
     postcard::to_stdvec(v).expect("encoding to memory cannot fail")
 }
 
+/// Decodes a packet and requires that nothing is left over: one message has one encoding, so a packet cannot be padded.
 fn dec<'a, T: Deserialize<'a>>(b: &'a [u8], from: u8) -> Result<T, DklsError> {
-    postcard::from_bytes(b).map_err(|_| DklsError::Packet(format!("bad packet from party {from}")))
+    let bad = || DklsError::Packet(format!("bad packet from party {from}"));
+    let (value, rest) = postcard::take_from_bytes(b).map_err(|_| bad())?;
+    if !rest.is_empty() {
+        return Err(bad());
+    }
+    Ok(value)
 }
 
 /// The packets must be exactly one from each other party.

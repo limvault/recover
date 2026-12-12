@@ -1,0 +1,20 @@
+[package]
+name = "limvault-mpc"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+dkls23 = "=0.6.2"
+k256 = "0.14"
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+getrandom = "0.2"
+hex = "0.4"
+sha2 = "0.10"
+sha3 = "0.10"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+ml-kem = "0.3.7"
+aws-lc-rs = "1"

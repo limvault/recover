@@ -33,6 +33,20 @@ fn the_program_prints_what_the_vector_says() {
 }
 
 #[test]
+fn the_records_open_from_the_package_and_the_downloaded_archive() {
+    let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let secrets = text("secrets.txt");
+    let (package, archive) = (read("records.lvp"), read("records-archive.json"));
+    let out = cli::records(&package, &archive, &secrets, true).unwrap();
+    assert_eq!(out, text("records.txt"));
+    // Without being asked for by name, the texts stay hidden.
+    let titles = cli::records(&package, &archive, &secrets, false).unwrap();
+    assert!(titles.contains("Bank") && !titles.contains("correct horse"), "{titles}");
+    // The package of another vault does not open this archive.
+    assert!(cli::records(&read("package.lvp"), &archive, &secrets, true).is_err());
+}
+
+#[test]
 fn a_private_key_is_printed_only_when_asked_for_by_name() {
     let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     assert!(run(&["key", "--index", "5"], &text("secrets.txt")).is_err());

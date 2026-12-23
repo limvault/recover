@@ -1,0 +1,11 @@
+vault 027ca345d3dc8d347c781495dab9d37aa3ae7630a4e93cf9f31ee3d2ef42daa3fa
+2 records
+
+record 01010101010101010101010101010101
+title  Bank
+  | login: anna
+  | password: correct horse
+
+record 02020202020202020202020202020202  (erased)
+title  Old note
+  | no longer used

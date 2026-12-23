@@ -6,7 +6,9 @@
 //!   recover info <package> [--index N]...        the vault key and the addresses of the given indexes (default 0)
 //!   recover key <package> --index N|vault --show-secret   the private key of an address, or of the vault itself
 //!   recover sign <package> --index N|vault --hash <64 hex>  one signature over a hash
+//!   recover records <package> <archive> [--show-secret]     the records of the archive: titles, and with the flag texts
 
+use crate::archive::Archive;
 use crate::package::{recover, PackageFile, Recovered};
 use crate::phrase::{recovery_client, recovery_server, ArgonCost};
 use limvault_mpc::address::address_of;
@@ -78,6 +80,59 @@ fn indexes(args: &[String]) -> Result<Vec<Option<u32>>, String> {
     Ok(out)
 }
 
+/// Titles and texts were typed by people: what could steer a terminal is written out instead of being sent to it.
+fn printable(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() && c != '\n' && c != '\t' { c.escape_unicode().to_string() } else { c.to_string() }).collect()
+}
+
+/// The records of an archive, opened with the package of their vault. A record that does not open is named and the rest
+/// are still read.
+pub fn records(package: &[u8], archive: &[u8], secrets: &str, show: bool) -> Result<String, String> {
+    let mut lines = secrets.lines();
+    let phrase = lines.next().unwrap_or("").trim();
+    let password = lines.next().unwrap_or("");
+    let rec = open(package, phrase, password)?;
+    rec.record_keys().map_err(|e| e.to_string())?;
+    let archive = Archive::from_bytes(archive).map_err(|e| e.to_string())?;
+    if archive.vault != rec.vault() {
+        return Err("the archive is of another vault".into());
+    }
+    let mut out = format!("vault {}\n{} records\n", hex::encode(rec.vault()), archive.records.len());
+    let mut closed = 0;
+    for r in &archive.records {
+        out += &format!("\nrecord {}{}\n", hex::encode(r.id), if r.erased { "  (erased)" } else { "" });
+        match rec.record_title(&r.id, &r.title) {
+            Ok(title) => out += &format!("title  {}\n", printable(&title).replace('\n', " ")),
+            Err(e) => {
+                out += &format!("{e}\n");
+                closed += 1;
+                continue;
+            }
+        }
+        if !show {
+            continue;
+        }
+        match rec.record_text(&r.id, &r.sealed) {
+            Ok(text) => {
+                for line in printable(&text).split('\n') {
+                    out += &format!("  | {line}\n");
+                }
+            }
+            Err(e) => {
+                out += &format!("{e}\n");
+                closed += 1;
+            }
+        }
+    }
+    if closed > 0 {
+        out += &format!("\n{closed} records did not open\n");
+    }
+    if !show {
+        out += "\nadd --show-secret to print the texts\n";
+    }
+    Ok(out)
+}
+
 /// Runs a command. `package` is the content of the file, `secrets` the two lines from standard input. Returns what to print.
 pub fn run(args: &[String], package: &[u8], secrets: &str) -> Result<String, String> {
     let mut lines = secrets.lines();
@@ -116,7 +171,7 @@ pub fn run(args: &[String], package: &[u8], secrets: &str) -> Result<String, Str
             let s = rec.sign(index, &id, hash).map_err(|e| e.to_string())?;
             out += &format!("r {}\ns {}\nv {}\n", hex::encode(s.r), hex::encode(s.s), s.recovery_id);
         }
-        _ => return Err("commands: info, key, sign".into()),
+        _ => return Err("commands: info, key, sign, records".into()),
     }
     Ok(out)
 }

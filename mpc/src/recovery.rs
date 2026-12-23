@@ -129,3 +129,10 @@ pub fn package_context(vault: &[u8; 33], server: &[u8; 32], party: u8) -> Vec<u8
     c.push(party);
     c
 }
+
+/// The same for a server's symmetric secret over the records, which goes into the package beside its share.
+pub fn items_key_context(vault: &[u8; 33], server: &[u8; 32], party: u8) -> Vec<u8> {
+    let mut c = package_context(vault, server, party);
+    c.extend(b"/items");
+    c
+}

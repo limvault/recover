@@ -3,8 +3,10 @@
 //!
 //! - `phrase`: the two halves of the recovery key, made from the recovery phrase (and the password for the second half).
 //! - `package`: the package file and the code that puts the three key shares back together.
+//! - `archive`: the file of encrypted records that the package opens.
 //! - `cli`: the commands of the `recover` program.
 
+pub mod archive;
 pub mod cli;
 pub mod error;
 pub mod package;

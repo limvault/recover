@@ -36,7 +36,7 @@ The phrase and the password come on standard input, never on the command line (t
 in process lists). First line: the phrase. Second line: the password.
 
 ```sh
-# the vault key and the addresses of indexes 0 and 1 (EVM and TRON)
+# the vault key and the addresses of indexes 0 and 1 (EVM, TRON and Bitcoin)
 printf '%s\n%s\n' "$PHRASE" "$PASSWORD" | recover info vault.lvp --index 0 --index 1
 
 # the private key of address 0 (printed only with --show-secret)
@@ -50,6 +50,9 @@ printf '%s\n%s\n' "$PHRASE" "$PASSWORD" | recover records vault.lvp records.json
 ```
 
 Records need a recovery file that carries their keys. A file made for a vault that had no records does not have them.
+
+On Bitcoin an address is native SegWit (P2WPKH, `bc1q…`). `key` prints its private key in the WIF form too: import it into
+a wallet as a native SegWit key (for example `wpkh(<WIF>)` in Bitcoin Core or `p2wpkh:<WIF>` in Electrum).
 
 `--index vault` stands for the vault key itself. Addresses are numbered from 0; if you do not know how many were used, look
 at consecutive indexes until twenty empty ones in a row.

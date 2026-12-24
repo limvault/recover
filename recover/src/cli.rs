@@ -12,6 +12,7 @@ use crate::archive::Archive;
 use crate::package::{recover, PackageFile, Recovered};
 use crate::phrase::{recovery_client, recovery_server, ArgonCost};
 use limvault_mpc::address::address_of;
+use ripemd::Ripemd160;
 use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
 
@@ -36,6 +37,22 @@ fn base58(data: &[u8]) -> String {
     out.extend(std::iter::repeat('1').take(zeros));
     out.extend(digits.iter().rev().map(|&d| ALPHABET[d as usize] as char));
     out
+}
+
+/// The Bitcoin address of a key: native SegWit over its hash (P2WPKH), the `bc1q…` form.
+pub fn btc_address(public: &[u8; 33]) -> String {
+    let hash = Ripemd160::digest(Sha256::digest(public));
+    bech32::segwit::encode_v0(bech32::hrp::BC, &hash).expect("a 20-byte program")
+}
+
+/// A private key the way Bitcoin wallets import it (WIF, for a compressed public key).
+pub fn btc_wif(secret: &[u8; 32]) -> String {
+    let mut raw = vec![0x80];
+    raw.extend_from_slice(secret);
+    raw.push(0x01);
+    let check = Sha256::digest(Sha256::digest(&raw));
+    raw.extend_from_slice(&check[..4]);
+    base58(&raw)
 }
 
 /// A TRON address: `0x41` and the 20 bytes, with a four-byte double SHA-256 check, in base58.
@@ -148,7 +165,7 @@ pub fn run(args: &[String], package: &[u8], secrets: &str) -> Result<String, Str
                 let Some(i) = i else { continue };
                 let (_, public) = rec.child_key(Some(i)).map_err(|e| e.to_string())?;
                 let a = address_of(&public);
-                out += &format!("index {i}  evm {}  tron {}\n", evm_address(&a), tron_address(&a));
+                out += &format!("index {i}  evm {}  tron {}  btc {}\n", evm_address(&a), tron_address(&a), btc_address(&public));
             }
         }
         Some("key") => {
@@ -157,7 +174,7 @@ pub fn run(args: &[String], package: &[u8], secrets: &str) -> Result<String, Str
             }
             let [index] = list[..] else { return Err("exactly one --index is required".into()) };
             let (sk, public) = rec.child_key(index).map_err(|e| e.to_string())?;
-            out += &format!("public {}\nprivate {}\n", hex::encode(public), hex::encode(*sk));
+            out += &format!("public {}\nprivate {}\nbtc-wif {}\n", hex::encode(public), hex::encode(*sk), btc_wif(&sk));
         }
         Some("sign") => {
             let [index] = list[..] else { return Err("exactly one --index is required".into()) };

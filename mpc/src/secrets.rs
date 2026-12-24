@@ -23,6 +23,7 @@ use k256::elliptic_curve::sec1::ToSec1Point;
 use k256::elliptic_curve::PrimeField;
 use k256::{ProjectivePoint, Scalar};
 use sha2::{Digest, Sha256, Sha512};
+use zeroize::Zeroizing;
 
 /// The index of the child of the vault key that is the secrets key. Wallet addresses are numbered up from zero and never get here.
 pub const SECRETS_INDEX: u32 = 0x7FFF_FFFF;
@@ -32,6 +33,8 @@ const TITLE_INFO: &[u8] = b"limvault/v1/record-title";
 const PROOF_DOMAIN: &[u8] = b"limvault/v1/record-proof";
 const RESERVE_DOMAIN: &[u8] = b"limvault/v1/record-part-for-new";
 const REVEAL_DOMAIN: &[u8] = b"limvault/v1/record-parts-for-reveal";
+const CODE_DOMAIN: &[u8] = b"limvault/v1/record-code-for-page";
+const SHARE_DOMAIN: &[u8] = b"limvault/v1/record-code-share";
 const HEAD: usize = 33 + 12;
 /// A proof of `R`: the challenge and the answer, both scalars.
 pub const PROOF_LEN: usize = 64;
@@ -99,6 +102,20 @@ pub fn reserve_context(record: Record, server: &[u8; 32]) -> Vec<u8> {
 /// (33) and the symmetric part (32).
 pub fn reveal_context(record: Record, request: &[u8; 16], from: &[u8; 32]) -> Vec<u8> {
     [REVEAL_DOMAIN, &record.bytes(), request, from].concat()
+}
+
+/// What a one-time code is bound to when the server that worked it out wraps it for the one-time key of the page.
+pub fn code_context(record: Record, request: &[u8; 16], from: &[u8; 32]) -> Vec<u8> {
+    [CODE_DOMAIN, &record.bytes(), request, from].concat()
+}
+
+/// The 33 bytes that bind one server's part, sealed for the other server, to the record, the request and the phone. It
+/// takes the place of a vault key in the channel between them; the first byte is one no key, ceremony or copy starts with.
+pub fn share_binding(record: Record, request: &[u8; 16], phone: &[u8; 32]) -> [u8; 33] {
+    let mut out = [0xC0; 33];
+    let digest = Sha256::new().chain_update(SHARE_DOMAIN).chain_update(record.bytes()).chain_update(request).chain_update(phone).finalize();
+    out[1..].copy_from_slice(&digest);
+    out
 }
 
 // Titles and texts.
@@ -359,4 +376,88 @@ pub fn totp(seed: &[u8], hash: Hash, digits: u32, period: u64, unix_time: u64) -
 /// Seconds until the code changes.
 pub fn totp_left(period: u64, unix_time: u64) -> u64 {
     period - unix_time % period
+}
+
+// The seed of a one-time code, kept as the text of a record.
+
+/// The longest seed of a one-time code.
+pub const MAX_SEED: usize = 64;
+
+/// What an `otpauth://totp/` address says about a one-time code.
+pub struct Otp {
+    pub seed: Zeroizing<Vec<u8>>,
+    pub hash: Hash,
+    pub digits: u32,
+    pub period: u64,
+}
+
+impl Otp {
+    pub fn code(&self, unix_time: u64) -> Option<String> {
+        totp(&self.seed, self.hash, self.digits, self.period, unix_time)
+    }
+}
+
+/// Reads the text of a record of one-time codes. Only codes by time: six to eight digits, a period of 30 or 60 seconds.
+/// The label and the issuer are not read: the title of the record says what it is for.
+pub fn parse_otpauth(uri: &str) -> Option<Otp> {
+    let rest = uri.strip_prefix("otpauth://totp/")?;
+    let (_, query) = rest.split_once('?')?;
+    let (mut seed, mut hash, mut digits, mut period) = (None, Hash::Sha1, 6u32, 30u64);
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=')?;
+        match name {
+            "secret" => seed = Some(base32(&Zeroizing::new(percent_decode(value)?))?),
+            "algorithm" => {
+                hash = match value {
+                    "SHA1" => Hash::Sha1,
+                    "SHA256" => Hash::Sha256,
+                    "SHA512" => Hash::Sha512,
+                    _ => return None,
+                }
+            }
+            "digits" => digits = value.parse().ok()?,
+            "period" => period = value.parse().ok()?,
+            _ => {}
+        }
+    }
+    let seed = seed?;
+    if seed.is_empty() || seed.len() > MAX_SEED || !(6..=8).contains(&digits) || !(period == 30 || period == 60) {
+        return None;
+    }
+    Some(Otp { seed, hash, digits, period })
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut bytes = s.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            out.push(b);
+            continue;
+        }
+        let pair = [bytes.next()?, bytes.next()?];
+        out.push(u8::from_str_radix(std::str::from_utf8(&pair).ok()?, 16).ok()?);
+    }
+    String::from_utf8(out).ok()
+}
+
+/// RFC 4648 base32, in either case, the padding left out or not.
+fn base32(s: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(s.len() * 5 / 8));
+    let (mut buffer, mut bits) = (0u32, 0u32);
+    for c in s.trim_end_matches('=').bytes() {
+        let value = match c.to_ascii_uppercase() {
+            c @ b'A'..=b'Z' => c - b'A',
+            c @ b'2'..=b'7' => c - b'2' + 26,
+            _ => return None,
+        };
+        buffer = (buffer << 5) | u32::from(value);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }

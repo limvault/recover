@@ -469,6 +469,71 @@ impl Signing {
     }
 }
 
+/// Several signatures with one key in the same steps: a Bitcoin payment needs one for every input it spends. Each is a whole
+/// signing session of its own, with its own id (the session and the number of the input); only the packets travel together.
+pub struct BatchSigning {
+    me: u8,
+    items: Vec<Signing>,
+}
+
+impl BatchSigning {
+    pub fn start(party: &Party, session: &[u8], digests: &[[u8; 32]]) -> Result<(BatchSigning, Packets), DklsError> {
+        let me = party.party_index.as_u8();
+        if digests.is_empty() {
+            return Err(DklsError::Order("nothing to sign"));
+        }
+        let mut items = Vec::with_capacity(digests.len());
+        let mut outs = Vec::with_capacity(digests.len());
+        for (i, digest) in digests.iter().enumerate() {
+            let id = [session, &(i as u32).to_be_bytes()].concat();
+            let (signing, out) = Signing::start(party.clone(), &id, *digest)?;
+            items.push(signing);
+            outs.push(out);
+        }
+        Ok((BatchSigning { me, items }, bundle(me, outs)?))
+    }
+
+    /// One step of every session. They move together: all send, or all are done.
+    pub fn step(&mut self, incoming: &Packets) -> Result<Step<Vec<Signature>>, DklsError> {
+        let n = self.items.len();
+        let mut split: Vec<Packets> = vec![Packets::new(); n];
+        for (from, bytes) in expect_from(self.me, incoming)? {
+            let parts: Vec<Vec<u8>> = dec(bytes, from)?;
+            if parts.len() != n {
+                return Err(DklsError::Packet(format!("party {from} sent another number of parts")));
+            }
+            for (packets, part) in split.iter_mut().zip(parts) {
+                packets.insert(from, part);
+            }
+        }
+        let mut outs = vec![];
+        let mut done = vec![];
+        for (signing, packets) in self.items.iter_mut().zip(&split) {
+            match signing.step(packets)? {
+                Step::Send(out) => outs.push(out),
+                Step::Done(signature) => done.push(signature),
+            }
+        }
+        if done.len() == n {
+            return Ok(Step::Done(done));
+        }
+        if !done.is_empty() {
+            return Err(DklsError::Order("the sessions fell out of step"));
+        }
+        Ok(Step::Send(bundle(self.me, outs)?))
+    }
+}
+
+/// One packet for each receiver out of the packets of all sessions.
+fn bundle(me: u8, outs: Vec<Packets>) -> Result<Packets, DklsError> {
+    others(me)
+        .map(|j| {
+            let parts: Vec<&Vec<u8>> = outs.iter().map(|o| o.get(&j).ok_or(DklsError::Order("a packet is missing"))).collect::<Result<_, _>>()?;
+            Ok((j, enc(&parts)))
+        })
+        .collect()
+}
+
 /// A digest of the nonce points and key-share points of all three parties as this party saw them in the second round.
 /// Equal digests at all parties mean nobody told two parties two different stories.
 fn nonce_echo(sign_id: &[u8], me: u8, own: &UniqueKeep2to3<Secp256k1>, received: &[TransmitPhase2to3<Secp256k1>]) -> [u8; 32] {

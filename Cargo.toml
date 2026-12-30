@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["recover", "mpc"]
+
+# The signing protocol is heavy in an unoptimised build; the dependencies are the heavy part, our own code is not.
+[profile.dev.package."*"]
+opt-level = 3
